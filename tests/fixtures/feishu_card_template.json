@@ -1,0 +1,39 @@
+{
+  "msg_type": "interactive",
+  "card": {
+    "config": {"wide_screen_mode": true, "enable_forward": true},
+    "header": {
+      "template": "red",
+      "title": {
+        "tag": "plain_text",
+        "content": "【值班提醒】门诊挂号量突增"
+      }
+    },
+    "elements": [
+      {
+        "tag": "div",
+        "text": {
+          "tag": "lark_md",
+          "content": "**事件摘要**：09/17 03:15 起 5 分钟内挂号量 62 次，为基线 3 倍\n\n**归因**：his_main 节点连接池打满（事件 ID ev_2026_09_17_03_15）\n\n**建议**：联系信息科值班，先切备用入口并保留现场"
+        }
+      },
+      {
+        "tag": "action",
+        "actions": [
+          {
+            "tag": "button",
+            "text": {"tag": "plain_text", "content": "打开值班工作台"},
+            "type": "primary",
+            "url": "https://his-ops.example.local/tickets/ev_2026_09_17_03_15"
+          },
+          {
+            "tag": "button",
+            "text": {"tag": "plain_text", "content": "确认收到"},
+            "type": "default",
+            "value": {"action": "ack", "event_id": "ev_2026_09_17_03_15"}
+          }
+        ]
+      }
+    ]
+  }
+}

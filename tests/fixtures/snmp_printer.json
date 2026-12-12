@@ -1,0 +1,24 @@
+{
+  "version": "v2c",
+  "community": "public",
+  "request_id": 1001,
+  "error_status": 0,
+  "error_index": 0,
+  "varbinds": [
+    {
+      "oid": "1.3.6.1.2.1.1.1.0",
+      "type": "OCTET STRING",
+      "value": "HP LaserJet Pro M404dn - 门诊 3 楼分诊台"
+    },
+    {
+      "oid": "1.3.6.1.2.1.25.3.5.1.2.1",
+      "type": "INTEGER",
+      "value": "3"
+    },
+    {
+      "oid": "1.3.6.1.2.1.2.2.1.8.1",
+      "type": "INTEGER",
+      "value": "1"
+    }
+  ]
+}

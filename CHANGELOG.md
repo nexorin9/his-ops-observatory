@@ -1,0 +1,136 @@
+# 变更日志
+
+本文件由沌构机（ChaosForge）在每轮交付时自动生成与维护，**不需要人工编辑**。条目按交付顺序排列，面向「这个项目现在能做什么」。版本块最新的在最上方。
+
+## [0.1.0] - 2026-10-18
+
+**本轮目标**：信息科值班工程师打开浏览器 4 卡仪表盘，看见 HIS 业务流速率掉 30%，飞书秒级收到归因告警，工单池里这条单子从「分诊→派单→处置→关闭」自动推进，下周一 09:00 周报草稿就位
+
+| 给谁用 | 什么时候用 |
+|--------|------------|
+| 信息科值班工程师 | 周一上午 9 点值班、周三晚高峰、医保对账前后 |
+
+### 跑通主干
+
+- **脚手架：建 his-ops-observatory/ + 完整 README 骨架 + qrcode.jpg + .gitignore + go.mod + LICENSE + docs/ 目录**
+  项目子目录必须存在；README 必须含 13 节完整章节骨架（含 ### 子节与多张表）；.gitignore 排除 .env / data/ / logs/ / __pycache__/ / score.json / *.db 等；docs/concepts/ 与 docs/screenshots/ 在此步一并建好；qrcode.jpg 复制到项目子目录（与 README.md 同级）；README 末尾追加 ## License…
+  - 证据：test -f his-ops-observatory/qrcode.jpg && test -f his-ops-observatory/README.md && grep -q '## 关注我们' his-ops-observatory/README.md && grep -q 'qrcode.jpg' his-ops-observatory/README.md && [ $(grep -c…
+
+### 新增能力
+
+- **cmd/hisops/main.go 入口：读 env 启动 web 子进程返回 OK**
+  入口程序能 go run 启动；访问 http://localhost:19999/ 返回 200 OK；env 读取入口（DSN / SNMP / 飞书 / SMTP / ModelGateway 凭据位统一从 os.Getenv 读，未配置返回明确错误而非 panic）；不写业务逻辑
+  - 证据：go build -o hisops.exe ./cmd/hisops 成功；HISOPS_DSN=stub ./hisops.exe 启动 3s；curl http://localhost:19999/ 返回 200 + body 'his-ops-observatory OK'；curl http://localhost:19999/livez 返回 200；启动日志输出 loaded_en…
+- **主干端到端切片：hissql register 视图 → Store → 浏览器一条事件**
+  最小切片必须让前 3 任务结束即可一条命令得到首个事件：内嵌默认视图 register 的 SQL 采集器（mock DSN 也允许走一段 /tmp/registry.db）→ SQLite 落库 → 浏览器 /api/events 看到一条计数事件。验证主路径可跑通，不留脚手架占位
+  - 证据：go build -o hisops.exe ./cmd/hisops 成功（无 error）；go test ./tests/... -run TestMainPath_HissqlToStore -v → PASS (0.35s)；HISOPS_DSN=mock://register ./hisops.exe 启动 → curl http://localhost:19999/api/even…
+- **syslog UDP 监听器（接口 / 物理通道心跳）**
+  本地 :1514 监听；解析 RFC3164 简化版；写入 Store；system ∈ {his, lis, pacs, emr, insurance, settle}；channel_type ∈ {printer, pda, kiosk}；速率限制（令牌桶 1000/s）；与 OS syslog 不冲突
+  - 证据：go build -o hisops.exe ./cmd/hisops 成功；go test ./tests/... -run TestSyslog -v → 6 PASS (TestSyslogParse_Normal/Invalid/TooLong/GBKEncoding/Mixed/EmptyFields)；端到端：HISOPS_DSN=stub ./hisops.exe 后台启动 → P…
+- **SNMP 采集 + 失败降级 syslog-only**
+  v2c community 从 HISOPS_SNMP_COMMUNITY 读；30s 轮询；采集打印机/PDA 状态 OID；凭据失效或 v3 auth fail 时自动降级到 syslog-only 模式并写 audit
+  - 证据：go test ./tests/ -run TestSNMP -v：4 passed (BadCommunityThenRecovery / DisabledWhenNoCommunity / DisabledWhenNoTargets / AuditFileShape)；生产路径：HISOPS_SNMP_COMMUNITY=invalid HISOPS_SNMP_TARGETS=192.0.2…
+- **HTTP webhook 接收器（飞书事件订阅 + IMAP 手工占位 + 签名校验）**
+  POST /webhook/feishu 接收飞书事件订阅 + POST /webhook/imap 接收手工录入工单；Hmac-SHA256 签名校验（飞书 secret 从 env）；webhook 返回 200 不重发；IMAP IDLE 仅留接口规范与本地替身
+  - 证据：go test ./tests/ -run "TestWebhookSignature|TestImapManualIntake|TestFormatSignature|TestImapTicketValidation" -v：7 passed（正确签名→200+1 行；错签名→401+0 行；缺 timestamp→401+0 行；重放→401+0 行；url_verification→200…
+- **SQLite Store 联合键去重 + schema 校验拒绝 PII 字段**
+  联合键 (source, device_id, ts_ms, seq) 幂等去重；WAL 模式；批量插入 1000 条/事务；事件 schema 单元测试拒绝含 patient_id / name / id_card 等 PII 字段的事件
+  - 证据：go test ./tests/... -run "TestStore_" -v → 11 PASS（IdempotentSingleInsert / IdempotentBatchCollapses / DistinctKeysAreIndependent / SchemaRejectsPII[6 子测: patient_id / name / id_card / phone / addres…
+- **边缘 ML 训练：z-score baseline（业务速率）**
+  基于 ≥7 天数据训练业务速率基线；按 biz_type 分别建基线；不足 7d 走回退路径（最近 1h 中位数）；z-score ≥3 触发；训练数据持久化
+  - 证据：go test ./tests/... -run TestLearn -v 2>&1 | grep -E 'PASS|FAIL|ok ' → 7 PASS (TestLearn_TrainFrom14dWritesBaseline 0.41s / TestLearn_FallbackWhenLessThan7d 0.05s / TestLearn_NoEventsYieldsSkipped 0.…
+- **异常判别三轴：接口 / 通道 / 速率**
+  接口：连续 3 次 latency_ms > 阈值 或 status=down；通道：连续 2 次 status=offline；速率：z-score ≥3；任一触发后写 detect_alerts 表 + 触发飞书告警 goroutine
+  - 证据：go test ./tests/... -v -run TestDetect 2>&1 | grep -E '^--- (PASS|FAIL)' = 10 PASS / 0 FAIL (InterfaceJitter / InterfaceStatusDown / ChannelOffline / ChannelOfflineSingleNoFire / RateDrop30Percent /…
+- **飞书 webhook 出站 + 重试队列**
+  HISOPS_FEISHU_WEBHOOK 出站；卡片消息含事件摘要 + 归因标签 + 跳转链接；签名 Hmac-SHA256；失败入本地重试队列（1m/5m/30m 指数退避）；令牌桶 10 req/s
+  - 证据：go test ./tests/ -run TestAlertRetry -v → 3/3 PASS（TestAlertRetry_FiveHundredThenAuditFailed 0.04s、TestAlertRetry_200SuccessRemovesRow 0.03s、TestAlertRetry_BuildCardShape 0.00s；ok his-ops-observatory…
+- **工单池 5 态机（new/triaged/dispatched/resolved/closed）**
+  非法转换返回 422；dispatched 须值班点 HTTP POST /api/tickets/:id/confirm 才推进；P3 折叠入 P1；状态变更写 audit.log；浏览器 /api/tickets 列表 + 详情
+  - 证据：go test ./tests/... -run TestTicket -v 2>&1 → 8/8 PASS (TestTicket_StateMachineLegal, TestTicket_StateMachineIllegal, TestTicket_SelfTransitions, TestTicket_DispatchedRequiresConfirm, TestTicket_Unkn…
+- **30d 冷归档 journald 风格 writer**
+  30d 前事件从 SQLite 迁出到 data/archive/YYYY-MM.journald；按月滚动；HISOPS_ARCHIVE_RETENTION_DAYS 默认 365；归档操作写 audit
+  - 证据：cd his-ops-observatory && go test ./tests/... -v -run "TestArchive" 2>&1 | grep -c '^--- PASS' | awk '{print ($1 >= 6 ? "OK 6 archive tests pass" : "FAIL got " $1)}' → OK 6 archive tests pass; go tes…
+- **ModelGateway（OpenAI-compatible 单一协议 + 不可达降级到 z-score）**
+  单一 ModelGateway，OpenAI-compatible HTTP；base_url/api_key/model/timeout 全配化；结构化请求/响应（chat/completions + JSON 模式）；超时/错误/可审计调用元数据；**不可达 → z-score 单一路径**，绝不静默推进业务状态
+  - 证据：cd his-ops-observatory && HISOPS_LLM_BASE_URL=http://127.0.0.1:1 go test ./tests/... -run 'TestClassify|TestAudit|TestUnreachable|TestNoDB' -v -timeout 60s → 10 PASS in 2.08s (TestClassifyOK / TestCl…
+- **浏览器 4 卡仪表盘 + SSE 实时事件流 + 周报草稿 + 健康分**
+  web/index.html 4 卡（HIS 业务流 / 接口心跳 / 物理通道 / 工单池）+ KPI row + 事件流；SSE /api/stream；Chart.js（CDN）；/api/weekly-draft 返回按业务域/责任方/状态聚合的 Markdown；/api/health 计算接口/通道/工单三维健康分
+  - 证据：cd his-ops-observatory && HISOPS_DSN=mock://register go run ./cmd/hisops & sleep 12 ; curl -sS http://localhost:19999/api/weekly-draft | head -3 ; curl -sS http://localhost:19999/api/health | head -c…
+- **Collector 并发管理：4 个 collector goroutine 统一启停 + 崩溃隔离 + 优雅退出**
+  把 4 个 collector（hissql/syslog/snmp/webhook）纳入统一 Manager：每个 collector 独立 panic recover 保护（崩溃写 audit 不拖垮主进程）；SIGTERM/SIGINT 优雅退出（drain in-flight events → 关闭 Store → 关闭 HTTP server，30s grace）；暴露 /api/collectors/health（last…
+  - 证据：cd his-ops-observatory && go test ./internal/collector_mgr/... -v → 3 PASS in 5.626s (TestPanicIsolation / TestIncrementEventOnlyAffectsNamedCollector / TestRegisterRejectsAfterStart) + ok his-ops-ob…
+- **Bootstrap 4 阶段就绪探针（ConfigLoaded / DBReady / CollectorsStarted / UIServed）**
+  服务启动分 4 阶段顺序执行：ConfigLoaded → DBReady → CollectorsStarted → UIServed；任一阶段失败记录后退出码 ≠0；/readyz 200 仅在全部 4 阶段完成；/livez 进程存活即 200
+  - 证据：go test ./tests/... -v -run TestBootstrap 14 passed (AllOK/ConfigMissing/DBWriteFail/CollectorStartFail/Timeout=50ms/ReadyzAllOK/ReadyzPartialFail/ReadyzHEAD/ReadyzMethodNotAllowed/LivezHandler/Snaps…
+- **配置加载器：YAML 配置文件 + env 覆盖 + .env.example 模板**
+  config/hisops.yaml 集中管理非凭据配置（端口、采集周期、检测阈值、归档保留天数等）；env 凭据位仍走 os.Getenv（不落 YAML，避免泄露）；HISOPS_CONFIG_PATH 覆盖默认路径；启动时校验必填项缺失立即退出；提供 .env.example 模板文件
+  - 证据：go test ./tests/ -run TestConfig -v 通过 5 项（YAMLParsesAndMerges / EnvOverridesYAML / RequiredDSNMissing / MissingYAMLFallsBackToDefaults / LoadedFieldNamesNeverLeakValues）；go build ./... 通过；HISOPS_CON…
+- **审计全量 wire-up：slog JSON 输出 + 关键操作全覆盖**
+  全量关键操作写 audit：工单状态推进 / 周报导出 / 配置热加载 / 告警发出与重试 / collector 启停与降级 / 数据归档；slog JSON 格式（ts/level/actor/action/target/result/extra）；logs/audit.log 滚动（每日 00:00 切文件）；读 audit.log 提供 /api/audit?from=&to=&action= 查询端点
+  - 证据：audit.Audit() 已在 5 个模块贯通: cmd/hisops/main.go (Init/Rotator/路由)、internal/ticket/http.go (create+transition)、internal/alert/feishu.go (OnAlert enqueue)、internal/alert/retry.go (enqueue/send/failed 三处)、…
+- **真实数据形态：GBK/UTF-8 混编 + 超长字段 + 空值 + 脏行**
+  syslog / webhook 解析器覆盖 6 类真实数据形态：(1) GBK 编码 host 名；(2) UTF-8 with BOM；(3) message 超 4KB（截断到 2KB 写 raw_text）；(4) 空 host / 空 message；(5) 控制字符 \x00-\x08；(6) 错位的 syslog 头（无优先级字段）。所有非标准样本丢弃计数 + audit 写入 'parse-anomaly'
+  - 证据：real_data_forms_test.go 12/12 PASS (含 syslog 6 类 GBK/BOM/Overlong/Empty/ControlChar/Misaligned + webhook 4 类 GBK/Overlong/MissingTime/NonJSON + store 2 类 Truncate/ControlCharReject);proof command `go…
+- **失败路径与降级：4 类 collector 各自的失败恢复矩阵**
+  失败恢复矩阵：(a) HIS SQL 视图失败 → 标 degraded 不报错退出，心跳卡红条；(b) syslog UDP 端口被占 → 标 port-conflict 写 audit，业务改走 webhook 通道；(c) SNMP 凭据失效 → 降级 syslog-only；(d) webhook 签名失败 → 返回 401 不写 Store。每类失败均可观测（/api/collectors/health 显示 status=…
+  - 证据：go test ./tests/ -run TestFailurePaths -v → 4/4 PASS（TestFailurePaths_HisSQL_DegradedThenRecovery、TestFailurePaths_Syslog_PortConflict、TestFailurePaths_SNMP_BadCommunityThenRecovery、TestFailurePaths_…
+- **多机隔离：machine_id 注入 + 跨机房事件不混**
+  支持多实例部署（医院信息科可能有主备机房 2 个实例）；HISOPS_MACHINE_ID 注入（默认 hostname）；所有 event 加 machine_id 字段；Store UNIQUE 键扩为 (machine_id, source, device_id, ts_ms, seq)；查询 API 支持 ?machine_id= 过滤；避免多机房事件互踩去重键
+  - 证据：go test ./tests/machine_id_test.go -v → 4/4 PASS（TestMachineID_TwoHostsConcurrentInsert、TestMachineID_QueryFilter、TestMachineID_DefaultHostname 含 4 个子用例、TestMachineID_MigrationPreservesOldData）+ go t…
+- **HTTP 限速中间件：令牌桶全局 + 路径级 override**
+  全局令牌桶 100 req/s（防 DoS）；路径级 override（/webhook/* 10/s，/api/* 50/s，/api/audit 5/s）；超限返回 429 + Retry-After 头；audit 'rate-limit' 记录 IP + path
+  - 证据：go test ./tests/ratelimit_test.go -v → 9/9 PASS（TestRateLimit_GlobalBurst 250 calls → 200 pass + 50 reject；TestRateLimit_WebhookOverride 50 calls → ≤25 pass + ≥20 reject；TestRateLimit_AuditOverride 3…
+- **Admin 鉴权：Basic Auth + 读 / 写 角色分离**
+  HISOPS_ADMIN_USER / HISOPS_ADMIN_PASSWORD（bcrypt 哈希，env 注入）；HISOPS_READONLY_USER 同理；GET 路由允许只读用户；POST/DELETE/PATCH 仅 admin；401/403 区分（401 未认证 / 403 越权）；audit 写 'auth-fail' 含 IP + user
+  - 证据：go test ./tests/auth_test.go -v → 10/10 PASS（TestAuth_HashFormat round-trip + 字节级 salt/digest 突变拒绝；TestAuth_NoCreds 401 + WWW-Authenticate + audit reason=no_creds；TestAuth_BadPassword 401 + reason=ba…
+- **事件关联引擎：跨源事件链归因（接口超时 → 通道离线 → 速率掉）**
+  5min 滑动窗口内：接口连续超时 → 标记 physical 通道可能离线 → 业务速率掉 → 关联 1 条告警；归因标签输出「医保接口超时 + LIS 网关抖动」风格短语；不依赖 LLM（规则链），LLM 仅做可选二次确认
+  - 证据：go test ./internal/correlation/... -v 5/5 通过：TestCorrelation_FullChain (3 iface+1 chan+1 rate → 1 incident + 归因标签「his-lis接口超时 + 收费窗口-printer抖动」+ incidents.db 持久化往返通过) / TestCorrelation_Cooldown (5min…
+- **Query REST API：4 类资源完整 CRUD + 时间范围过滤**
+  /api/events（GET 列表 + 时间范围 + source 过滤 + 分页）；/api/alerts（GET 列表 + 严重度过滤）；/api/tickets（GET 列表 + 状态过滤 + 工单详情）；/api/incidents（GET 列表 + 时间范围）；统一分页参数（limit + offset + cursor）
+  - 证据：go test ./internal/query/... -count=1 -v 2>&1 输出 PASS 20/20 (Events×6, Alerts×4, Tickets×5, Incidents×4, MethodNotAllowed×1) + ok his-ops-observatory/internal/query 5.625s；任务验证命令 `go test ./internal/…
+- **周报草稿聚合：按业务域/责任方/状态聚合 7 日数据生成 Markdown**
+  周一 09:00 cron 任务；聚合 7 日内 events/alerts/tickets/incidents；按 biz_type（业务域）+ system（责任方）+ state（状态）3 维分组；输出 Markdown（含表格 + 关键事件摘要 + 趋势图描述）；写入 data/weekly/YYYY-WW.md；通过 /api/weekly-draft 立即生成
+  - 证据：cd his-ops-observatory && go test ./tests/... -v -run "TestComputeWindow|TestAggregate|TestRender|TestRunner|TestWeeklyPath" -count=1 2>&1 | grep -E 'PASS|ok ' | wc -l | awk '{print ($1 >= 1 ? "OK" :…
+- **健康分细化：三维加权 + 子维度细分 + 历史趋势**
+  健康分 = 接口(40%) + 通道(30%) + 工单(30%)；每维度再细分（如接口 = 延迟分(50%) + 可用率分(50%)）；返回 /api/health 详情含子维度分数 + 7 日历史趋势数据点（每日 1 个）；总 0-100；连续 3 天 <60 触发科级告警
+  - 证据：T27 done. 20 unit tests in internal/score (history_test.go, alert_test.go, health_subs_test.go) + 14 integration tests in tests/score_t27_test.go all PASS. /api/health (admin:admin123) returns overal…
+- **数据导出：CSV / JSON 格式（事件/告警/工单/周报）**
+  /api/export/events?format=csv&from=&to= → CSV 文件下载；/api/export/alerts?format=json → JSON 文件下载；/api/export/tickets?format=csv&state= → CSV；/api/export/weekly?week=2026-W41 → Markdown 文件下载；Content-Disposition 含文件名；audit 写…
+  - 证据：T28 done. 11/11 export tests PASS in tests/export_test.go (EventsCSV, EventsJSON, EventsJSONGzip, AlertsCSV, AlertsJSON, TicketsCSV, TicketsJSON, TicketsInvalidState, MissingFormat, MethodNotAllowed,…
+- **Demo 替身数据：tests/fixtures/ 全套代表性样本**
+  tests/fixtures/ 放 8 类代表性样本（无 PII）：feishu_event.json / imap_manual.json / snmp_printer.json / hissql_register.json / hissql_pay.json / weekly_7d.jsonl / dirty_syslog_6.txt / feishu_card_template.json；每样本可被相应 collector 单元…
+  - 证据：T29 done. cd his-ops-observatory && go test ./tests/fixtures_test.go -v 2>&1 | grep -E 'PASS|ok ' | wc -l | awk '{print ($1 >= 8 ? "OK" : "FAIL")}' → 'OK 10' (8 subtests + package-level PASS + ok lin…
+- **demo.sh 一键演示：HISOPS_DSN=mock 启动并跑 4 步验证**
+  demo.sh 自动化：环境变量注入 mock 凭据 → 编译 → 后台启动 → sleep 5 → 灌 6 类样本到 :1514/webhook → 触发 detect → 验证 4 卡数据 + 飞书出站 mock 接收 → 浏览器 /api/weekly-draft 输出 Markdown → 杀进程 + 清理 data/；返回非零退出码若任一步失败
+  - 证据：cd his-ops-observatory && HISOPS_PORT=29999 KEEP_DB=1 bash demo.sh → EXIT 0；3 端点验收 /api/events=50 行 (≥10), /api/health overall_score=76 ∈ [0,100], /api/weekly-draft 含 Markdown 头；logs/demo-hisops.log…
+- **采集器心跳端点：/api/collectors/health 详细报告**
+  /api/collectors/health 返回 4 个 collector 的 last_heartbeat（time）/ status（ok/degraded/down）/ event_count_5min / last_error（若有）；/api/collectors/:name 详情（最近 20 条事件 + 错误日志）；前端 4 卡下方展示心跳指示器
+  - 证据：cd his-ops-observatory && go test ./internal/collector_mgr/... -v 2>&1 | grep -E 'PASS|ok ' | wc -l | awk '{print ($1 >= 1 ? "OK" : "FAIL")}' → OK (8 PASS/ok lines: 5 new + 3 existing internal); live…
+- **时间轴回放端点：/api/timeline?from=&to=&around_event_id=**
+  /api/timeline 默认返回最近 1 小时事件流（每秒可拉）；?around_event_id=X&window=5min 返回事件 X 前后 5 分钟的所有事件（含关联告警/工单）；支持 SSE /api/timeline/stream（SSE 推送新增事件）；供工程师复盘「HIS 慢」时点的前后因果
+  - 证据：go test ./internal/timeline/... -v 2>&1 | grep -E 'PASS|ok ' | wc -l → 6 (>=3 OK); 3 test funcs + 13 subtests in tests/timeline_test.go pass; live curl: /api/timeline count=200 limit=200 window_ms=36…
+- **真实浏览器截图采集 → docs/screenshots/（收尾三段 · 倒数第三）**
+  采集真实运行截图（4 卡仪表盘 / SSE 事件流 / 周报草稿 / 飞书告警卡片 / 健康分详情 / 工单池列表）到 docs/screenshots/；**禁止**用概念图或设计稿冒充；README「概念 / 实测对照」诚实标注差距
+  - 证据：[ $(ls docs/screenshots/*.png 2>/dev/null | wc -l) -ge 6 ] → 6 (PASS); dashboard.png 132796B / sse_stream.png 20763B / weekly_draft.png 134570B / feishu_card.png 29441B / health_detail.png 48183B / t…
+- **README 补全：按丰度下限填实 13 节骨架（收尾三段 · 倒数第二）**
+  按丰度下限填实：≥5000 字符 / ≥10 ## / ≥8 ### / ≥5 表 / ≥8 代码块 / ≥1 ASCII 架构图 / ≥1 实测截图引用；清除所有「Phase 4 后续 task 补齐」占位符；用 demo.sh 真实命令替换占位；表格填实（关键配置项、CLI 子命令、错误与降级、典型场景、验收与自检、项目结构）
+  - 证据：[ $(wc -m < README.md) -ge 5000 ]=y(30479) && [ $(grep -c '^## ' README.md) -ge 10 ]=y(17) && [ $(grep -c '^###' README.md) -ge 8 ]=y(19) && [ $(grep -c '^|' README.md) -ge 5 ]=y(83) && [ $(grep -c '…
+
+### 收尾与发布
+
+- **发布前清理：删运行时数据/缓存/构建产物（收尾三段 · 末条）**
+  删除 data/*.db / data/*.db-journal / data/alert_queue.db / logs/*.log；go clean -cache -testcache；删除 .DS_Store / *.tmp / *.temp / __pycache__/；**保留** data/archive/ 与 docs/screenshots/ 与 docs/concepts/ 与 qrcode.jpg 与 .env.e…
+  - 证据：test ! -f score.json && test -d docs/screenshots && test -d docs/concepts && test -f qrcode.jpg && grep -q '## 关注我们' README.md && grep -q 'qrcode.jpg' README.md && (test -d data/archive || true) && e…
+
+### 交付证据
+
+| 项 | 值 |
+|----|----|
+| 版本 | 0.1.0 |
+| 轮次 | R017 |
+| 任务完成 | 35/35 |
+| 交付状态 | 全部完成 |
+| 综合评分 | 7.8 |
+| 发布 | 未发布 |

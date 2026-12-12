@@ -1,0 +1,17 @@
+{
+  "view": "register",
+  "polled_at": "2026-09-17T03:00:00Z",
+  "interval_seconds": 5,
+  "rows": [
+    {"row_id": 1, "count": 12, "amount_total": 360},
+    {"row_id": 2, "count": 8,  "amount_total": 240},
+    {"row_id": 3, "count": 15, "amount_total": 450},
+    {"row_id": 4, "count": 3,  "amount_total": 90},
+    {"row_id": 5, "count": 22, "amount_total": 660}
+  ],
+  "summary": {
+    "row_count": 5,
+    "count_total": 60,
+    "amount_total": 1800
+  }
+}

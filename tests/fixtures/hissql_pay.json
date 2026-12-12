@@ -1,0 +1,17 @@
+{
+  "view": "pay",
+  "polled_at": "2026-09-17T03:00:00Z",
+  "interval_seconds": 5,
+  "rows": [
+    {"row_id": 1, "count": 7,  "amount_total": 1820},
+    {"row_id": 2, "count": 4,  "amount_total": 960},
+    {"row_id": 3, "count": 11, "amount_total": 2750},
+    {"row_id": 4, "count": 2,  "amount_total": 480},
+    {"row_id": 5, "count": 9,  "amount_total": 2340}
+  ],
+  "summary": {
+    "row_count": 5,
+    "count_total": 33,
+    "amount_total": 8350
+  }
+}

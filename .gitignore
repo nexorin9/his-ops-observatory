@@ -1,0 +1,53 @@
+# env / secrets
+.env
+.env.local
+.env.*.local
+
+# python (defensive; project is Go)
+venv/
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# go build / cache
+*.test
+*.out
+coverage/
+
+# runtime data & logs
+data/
+logs/
+*.db
+*.db-journal
+*.sqlite
+*.sqlite-journal
+
+# runtime temp
+*.tmp
+*.temp
+*.log
+.DS_Store
+Thumbs.db
+
+# editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# artifacts that should not enter the published repo
+dist/
+build/
+target/
+.next/
+.nuxt/
+
+# round metadata (lives in round root, never in project subdir)
+score.json
+
+# qrcode.jpg is intentionally NOT ignored — it ships with the README
+!qrcode.jpg

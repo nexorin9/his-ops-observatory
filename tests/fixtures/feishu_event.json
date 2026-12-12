@@ -1,0 +1,11 @@
+{
+  "challenge": "feishu-challenge-7f3a4e8b2c1d",
+  "type": "url_verification",
+  "header": {
+    "event_id": "ev_demo_001",
+    "event_type": "url_verification",
+    "create_time": "1735000000",
+    "token": "demo_token_placeholder",
+    "app_id": "cli_demo_app"
+  }
+}

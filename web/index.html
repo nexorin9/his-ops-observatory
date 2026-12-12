@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>HIS 业务运行观测台 · 值班看板</title>
+  <link rel="stylesheet" href="/web/app.css" />
+  <!--
+    Chart.js is loaded from a CDN. The dashboard degrades gracefully
+    to a static sparkline table when the network is blocked — the
+    rendering code in app.js checks `window.Chart` and falls back.
+    Network: jsdelivr CDN.
+  -->
+  <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script defer src="/web/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span class="brand-name">HIS 业务运行观测台</span>
+      <span class="brand-sub">值班看板 · 4 卡概览</span>
+    </div>
+    <div class="meta" id="meta-line">
+      <span class="meta-item">主机：<span id="meta-machine">—</span></span>
+      <span class="meta-item">数据源：<span id="meta-source">—</span></span>
+      <span class="meta-item">最近一次刷新：<span id="meta-ts">—</span></span>
+      <span class="meta-item stream-state" id="meta-stream">SSE 等待</span>
+    </div>
+  </header>
+
+  <section class="kpi" aria-label="综合健康分">
+    <div class="kpi-num" id="kpi-score">--</div>
+    <div class="kpi-info">
+      <div class="kpi-label">综合健康分（0..100）</div>
+      <div class="kpi-sub" id="kpi-sub">接口 -- / 通道 -- / 工单 --</div>
+      <div class="kpi-bar"><span id="kpi-bar-fill"></span></div>
+    </div>
+    <div class="kpi-actions">
+      <a class="btn" href="/api/weekly-draft" download>下载周报草稿</a>
+      <a class="btn btn-secondary" href="/api/events" target="_blank">查看原始事件</a>
+    </div>
+  </section>
+
+  <section class="collectors" aria-label="采集器心跳">
+    <header class="collectors-head">
+      <h2>采集器心跳</h2>
+      <span class="hint">每 5 秒拉取 /api/collectors/health · 30s 内无事件视为降级</span>
+    </header>
+    <div class="collector-strip" id="collector-strip">
+      <div class="collector-pill empty" data-name="placeholder">
+        <span class="cp-name">等待数据…</span>
+        <span class="cp-meta">— / 0</span>
+      </div>
+    </div>
+  </section>
+
+  <main class="grid">
+    <article class="card" id="card-biz">
+      <header><h2>1 · HIS 业务流</h2><span class="hint">按 (source, biz_type) 聚合最近 5 分钟</span></header>
+      <table class="card-table">
+        <thead>
+          <tr><th>来源</th><th>业务类型</th><th>事件数</th><th>最近</th></tr>
+        </thead>
+        <tbody id="biz-tbody"><tr><td colspan="4" class="empty">等待数据…</td></tr></tbody>
+      </table>
+    </article>
+
+    <article class="card" id="card-iface">
+      <header><h2>2 · 接口心跳</h2><span class="hint">外部系统接入是否存活</span></header>
+      <div class="big-num" id="iface-big">--</div>
+      <div class="sub-line" id="iface-sub">-- 个外部源中 -- 个在 5 分钟内有新事件</div>
+      <canvas id="iface-chart" height="120"></canvas>
+      <div class="legend" id="iface-legend">—</div>
+    </article>
+
+    <article class="card" id="card-channel">
+      <header><h2>3 · 物理通道</h2><span class="hint">自助机 / 打印机 / PDA / 扫描枪</span></header>
+      <div class="big-num" id="channel-big">--</div>
+      <div class="sub-line" id="channel-sub">-- 台设备中 -- 台在 5 分钟内回连</div>
+      <canvas id="channel-chart" height="120"></canvas>
+    </article>
+
+    <article class="card" id="card-ticket">
+      <header><h2>4 · 工单池</h2><span class="hint">值班员 / 工程师闭环进度</span></header>
+      <div class="ticket-row">
+        <div class="ticket-pill" data-state="new">新建 <span id="tk-new">0</span></div>
+        <div class="ticket-pill" data-state="triaged">已分诊 <span id="tk-triaged">0</span></div>
+        <div class="ticket-pill" data-state="dispatched">已派单 <span id="tk-dispatched">0</span></div>
+        <div class="ticket-pill" data-state="resolved">已修复 <span id="tk-resolved">0</span></div>
+        <div class="ticket-pill" data-state="closed">已关闭 <span id="tk-closed">0</span></div>
+      </div>
+      <div class="ticket-actions">
+        <a class="btn btn-secondary" href="/api/tickets?state=new" target="_blank">查看新建工单</a>
+      </div>
+    </article>
+  </main>
+
+  <section class="events" aria-label="实时事件流">
+    <header class="events-head">
+      <h2>实时事件流</h2>
+      <div class="events-tools">
+        <span class="legend-dot live"></span><span class="legend-text">EventSource(/api/stream)</span>
+        <span class="legend-dot static"></span><span class="legend-text">GET /api/events 兜底</span>
+        <button class="btn btn-small" id="btn-pause">暂停</button>
+        <button class="btn btn-small" id="btn-resume">恢复</button>
+      </div>
+    </header>
+    <ol class="event-list" id="event-list"><li class="empty">等待 SSE 连接…</li></ol>
+  </section>
+
+  <footer class="footer">
+    <span>HIS 业务运行观测系统 · Go 1.22+ / SQLite / SSE / 无外部 SaaS 依赖</span>
+    <span class="footer-right">本页通过 /api/* 与后端对话，零 cookie · 零前端构建</span>
+  </footer>
+</body>
+</html>

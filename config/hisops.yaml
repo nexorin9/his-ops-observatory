@@ -1,0 +1,35 @@
+# his-ops-observatory default config
+#
+# Non-credential settings only. Anything sensitive (DSN, SNMP
+# community, Feishu secret, IMAP password, LLM api key) MUST be
+# supplied via environment variables — see .env.example for the
+# full list. This file is safe to commit to version control.
+#
+# Override the path with HISOPS_CONFIG_PATH=/path/to/hisops.yaml.
+# A missing file is tolerated: the program falls back to these
+# defaults so a fresh install can boot without a YAML.
+
+server:
+  port: 19999                # HTTP listener
+  log_level: info            # debug | info | warn | error
+
+collectors:
+  syslog_addr: ":1514"       # UDP bind for syslog collector
+  snmp_poll_interval: 30s    # SNMP v2c poll cadence
+  hissql_poll_interval: 5s   # HIS register view poll cadence
+  webhook_rate_limit: 10     # req/s cap for /webhook/* (burst 20)
+
+detect:
+  zscore_threshold: 3.0           # |z| over rolling window → jitter alert
+  interface_jitter_window: 5m     # rolling window for z-score
+  channel_offline_window: 5m      # missing-data threshold for channel offline
+  rate_drop_threshold_pct: 30     # % drop vs baseline → rate drop alert
+
+archive:
+  retention_days: 365       # journald month file retention (floor 30)
+  migrate_time: "03:00"     # daily local fire time for the cold migrator
+
+alert:
+  feishu_rate_limit: 10              # outbound req/s to Feishu webhook
+  feishu_retry_max: 3                # max attempts per alert card
+  feishu_retry_delays: [1m, 5m, 30m] # backoff schedule per attempt
